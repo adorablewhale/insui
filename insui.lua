@@ -745,7 +745,8 @@ local function HideUnused()
     local Last = Cache[Kind]
 
     for Index = Used[Kind] + 1, Made[Kind] do
-      if Last[Index].Shown then Last[Index].Shown = false; List[Index].Visible = false end
+      local Entry,Object=Last[Index],List[Index]
+      if Entry and Object and Entry.Shown then Entry.Shown=false; Object.Visible=false end
     end
 
     if Used[Kind] > Made[Kind] then Made[Kind] = Used[Kind] end
@@ -1552,6 +1553,14 @@ AddKey("RightShift", 0xA1)
   AddKey("Comma", 0xBC, ",", "<")
   AddKey("Period", 0xBE, ".", ">")
   AddKey("Slash", 0xBF, "/", "?")
+
+  -- numpad: binds only (no typed characters, so textboxes are unchanged)
+  for Index = 0, 9 do AddKey("Numpad" .. Index, 0x60 + Index) end
+  AddKey("NumpadMultiply", 0x6A)
+  AddKey("NumpadPlus", 0x6B)
+  AddKey("NumpadMinus", 0x6D)
+  AddKey("NumpadPeriod", 0x6E)
+  AddKey("NumpadDivide", 0x6F)
 end
 -- FIX: keys are registered as "F1", "Enter", "Space"... but binds are looked up lowercase
 for _, Name in ipairs(KeyOrder) do Keys[string.lower(Name)] = Keys[Name] end
@@ -3695,7 +3704,7 @@ end
 local function RowSpan(row)
   local Base
 
-  if row.Kind == "Space" then return row.Height or 10 end
+  if row.Kind == "Space" or row.Kind == "Canvas" then return row.Height or 10 end
 
   if row.Kind == "Dropdown" and State.DropdownInline then
     Base = Layout.DropdownInlineRow
@@ -3713,7 +3722,20 @@ local function RowSpan(row)
 end
 
 
+-- Canvas rows (2.0.3): a script draws its own picture inside a section. row.Draw(api, x, y, width, height, fade)
+-- runs every frame while the row is on screen; api holds the same pooled primitives INSUI draws with
+-- (Rect, Stroke, Tri, Line, Circle, Text, TextMid, TextCenter, TextWidth) plus Theme, Alpha and the fonts.
+-- Multiply every transparency by `fade`. A draw error is swallowed so a script cannot break the menu.
+local CanvasApi = { Rect = DrawRect, Stroke = DrawStroke, Tri = DrawTri, Line = DrawLine, Circle = DrawCircle,
+  Text = DrawText, TextMid = DrawTextMid, TextCenter = DrawTextCenter, TextWidth = TextWidth,
+  Theme = Theme, Alpha = Alpha, SystemFont = SystemFont, MonoFont = MonoFont }
+
+local function DrawCanvas(row, x, y, width, fade)
+  if type(row.Draw) == "function" then pcall(row.Draw, CanvasApi, x, y, width, row.Height or 10, fade) end
+end
+
 local RowDrawer = {
+  Canvas = DrawCanvas,
   Toggle = DrawToggle,
   Button = DrawButtonRow,
   Slider = DrawSlider,
@@ -3852,7 +3874,7 @@ do
         if RowY + Height > CardBottom then Clip = math.min(Clip, math.min(math.max(1 - (RowY + Height - CardBottom) / (Height * 0.5), 0), 1)) end
 
         local Shade = (RowLocked(Row) and 0.38 or 1) * fade * Clip
-        local Pad = Row.Kind == "Space" and 0 or Fix.RowPad
+        local Pad = (Row.Kind == "Space" or Row.Kind == "Canvas") and 0 or Fix.RowPad
         local Desc = Fix.DescLines(Row)
 
         Interact = Shade > 0.5 and not blocked
@@ -3875,7 +3897,7 @@ do
           DrawStroke(x - 4, RowY, width + 8, Height, Theme.Text, 33, 3, Pulse * Shade)
         end
 
-        if Row.Kind ~= "Space" and State.RowLines ~= false then
+        if Row.Kind ~= "Space" and Row.Kind ~= "Canvas" and State.RowLines ~= false then
           local LineY = RowY + Height - 1
 
           if LineY > clipTop and LineY < CardBottom then DrawRect(x, LineY, width, 1, Theme.Hover, 31, 0, fade * Clip) end
@@ -4589,7 +4611,7 @@ local PresetBackground = {
 
 local DefaultBackground = Color3.fromRGB(0, 0, 0)
 
-local InsUi = { _state = State, Version = "j5cks-2.0.2" }
+local InsUi = { _state = State, Version = "j5cks-2.0.4" }
 local Window
 local ApplyOptions
 local WindowClass = {}
@@ -4920,6 +4942,13 @@ function SectionClass:Progressbar(name, value)
     return tostring(name) .. "  " .. string.rep("|", N) .. string.rep(".", 20 - N) .. "  " .. math.floor(V * 100 + 0.5) .. "%"
   end
   return AddRow(self, Row)
+end
+
+
+--- A picture the script draws itself: Canvas(height, function(api, x, y, width, height, fade) ... end).
+--- Returns the row; row.Height can be changed later.
+function SectionClass:Canvas(height, draw)
+  return AddRow(self, { Kind = "Canvas", Height = height or 60, Draw = draw, NoSave = true })
 end
 
 
@@ -5418,9 +5447,10 @@ end
 
 
 function InsUi:Destroy()
+  if not State.Alive then return self end
+  State.Alive = false
   if Fix.HelperDestroy then Fix.HelperDestroy() end
   if State.AutoSave then pcall(function() InsUi:SaveConfig(State.ConfigName) end) end
-  State.Alive = false
   Fix.SetOpen(false)
 
   Fix.DropPictures()
@@ -5434,6 +5464,7 @@ function InsUi:Destroy()
       List[Index] = nil
       Cache[Kind][Index] = nil
     end
+    Used[Kind],Made[Kind]=0,0
   end
 
   for _, Tab in ipairs(State.Tabs) do
@@ -8087,6 +8118,7 @@ task.spawn(function()
     DrawNotifications()
     DrawDialog()
     DrawBackgroundEffect()
+    if not State.Alive then return end
     HideUnused()
 
     task.wait(FrameDelay())

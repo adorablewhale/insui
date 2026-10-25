@@ -1,3 +1,7 @@
+## october 25: github2.0.4
+
+owner authorized GitHub publication with Tiltline5.3.6. shared Canvas rows and numpad bindings are included with the2.0.4 teardown fix: Destroy marks dead early, guards cleared drawing cache, resets counters and is idempotent. all7 Python checks/official compile/195 locals previously passed; running local copy verified. publish insui.lua and tests/test_destroy_pool.py; unrelated loader.lua edits remain local.
+
 # october 9: cloud sync cadence for the free plan (pushed to main, no version bump)
 
 - watched sync (someone has the dashboard open) is every 15 seconds, was 5. the cloudflare free plan caps requests at 100k a day, and 5 seconds per running script used most of it. normal sync stays 60 seconds.
