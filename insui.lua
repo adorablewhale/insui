@@ -695,7 +695,6 @@ local Alpha = {
   SpotRule = 0.7,
   SpotSelect = 0.1,
   SpotMark = 0.9,
-  WindowShadow = { 0.10, 0.07, 0.05, 0.03, 0.015 },
 }
 
 
@@ -1952,10 +1951,6 @@ do
 
 
   function DrawFrame(rail)
-    if not State.Lite then
-      DrawRect(State.X - 4, State.Y + 2, State.W + 8, State.H + 10, Black, 9, 10, 0.22)
-    end
-
     DrawRect(State.X, State.Y, State.W, State.H, Theme.Background, 10, Layout.Corner, State.Opacity)
 
     local Backdrop = State.Backdrop
@@ -3988,32 +3983,55 @@ do
   end
 
 
+  -- ^ and v buttons at the ends of the track page the list (no wheel in Matcha); the bar between
+  -- them still drags, and a click on the empty track jumps there.
   function DrawScrollBar(tab, x, y, width, height, total, fade)
     local TrackX = x + width + 4
-    local BarHeight = math.max(34, (height / total) * height)
+    local Arrow = 16
+    local TrackY, TrackH = y + Arrow + 4, math.max(20, height - (Arrow + 4) * 2)
+    local BarHeight = math.min(TrackH, math.max(28, (height / total) * TrackH))
     local Fraction = tab.Scroll / tab.MaxScroll
-    local BarY = y + Fraction * (height - BarHeight)
+    local BarY = TrackY + Fraction * (TrackH - BarHeight)
     local Dragging = State.BarDrag and State.BarDrag.Tab == tab
     local Hovered = IsMouseIn(TrackX - 7, BarY, 18, BarHeight) or Dragging
     local Want = Hovered and 1 or math.min(math.max(math.abs(tab.WantScroll - tab.Scroll) / 30, 0), 1)
     local Glow = Settle(tab.BarGlow or 0, Want, 12, Layout.NavRest)
-    local BarColor = Blend(Theme.AccentA, Theme.AccentB, Fraction)
-    local BarWidth = 4.5 + Glow
-    local BarX = TrackX + 2 - BarWidth / 2
+    local Page = height * 0.8
 
     tab.BarGlow = Glow
 
-    DrawRect(TrackX + 1, y, 1, height, Theme.Rule, 34, 0, fade)
+    DrawRect(TrackX + 1, TrackY, 1, TrackH, Theme.Rule, 34, 0, fade)
     DrawRect(TrackX, BarY, 3, BarHeight, Theme.Text, 36, 1.5, (0.28 + 0.5 * Glow) * fade)
 
-    if Input.Click and IsMouseIn(TrackX - 7, y, 18, height) then
+    -- the two page buttons: a chevron each, brighter on hover and at a usable end
+    for Index = 1, 2 do
+      local Up = Index == 1
+      local AY = Up and y or (y + height - Arrow)
+      local Over = IsMouseIn(TrackX - 8, AY - 2, 20, Arrow + 4)
+      local Can = Up and tab.WantScroll > 0.5 or (not Up and tab.WantScroll < tab.MaxScroll - 0.5)
+      local Shade = (Can and (Over and 1 or 0.55) or 0.18) * fade
+      local CX, CY = TrackX + 1.5, AY + Arrow / 2
+      local Tip = Up and -3 or 3
+
+      if Over and Can then DrawRect(TrackX - 6, AY, 15, Arrow, Theme.Hover, 35, 4, fade) end
+      DrawLine(CX - 4, CY - Tip, CX, CY + Tip, Theme.Text, 37, 1.5, Shade)
+      DrawLine(CX, CY + Tip, CX + 4, CY - Tip, Theme.Text, 37, 1.5, Shade)
+
+      if Input.Click and Over then
+        if Can then tab.WantScroll = math.min(math.max(tab.WantScroll + (Up and -Page or Page), 0), tab.MaxScroll) end
+        tab.Fling = 0
+        Input.Click = false
+      end
+    end
+
+    if Input.Click and IsMouseIn(TrackX - 7, TrackY, 18, TrackH) then
       State.BarDrag = { Tab = tab, Grab = IsMouseIn(TrackX - 7, BarY, 18, BarHeight) and (Input.Y - BarY) or (BarHeight / 2) }
       Input.Click = false
     end
 
     if not (Input.Down and Dragging) then return end
 
-    tab.WantScroll = math.min(math.max((Input.Y - y - State.BarDrag.Grab) / math.max(1, height - BarHeight), 0), 1) * tab.MaxScroll
+    tab.WantScroll = math.min(math.max((Input.Y - TrackY - State.BarDrag.Grab) / math.max(1, TrackH - BarHeight), 0), 1) * tab.MaxScroll
   end
 
 
@@ -4045,6 +4063,22 @@ do
 end
 
 
+-- Matcha can't read the mouse wheel (see ScrollInput): the window grows to fit the open tab, up
+-- to the screen, so most tabs never scroll. The user's own height (resize / SetSize) is the floor,
+-- and the window moves up when it would run off the bottom of the screen.
+function Fix.FitHeight(total, height)
+  if State.Resize or State.Drag or State.AutoFit == false then return end
+  local View = Camera.ViewportSize
+  local Margin = 24
+  local Base = State.UserH or State.H
+  local Limit = math.max(Base, View.Y - Margin * 2)
+  local Want = math.min(math.max(Base, math.ceil(total + State.H - height)), Limit)
+  State.H = math.abs(State.H - Want) < 1 and Want or Approach(State.H, Want, 12)
+  local Over = State.Y + State.H - (View.Y - Margin)
+  if Over > 0 then State.Y = math.max(Margin, State.Y - Over) end
+end
+
+
 local function DrawSections(rail)
   local Tab = ActiveView()
   if not Tab then return end
@@ -4058,6 +4092,7 @@ local function DrawSections(rail)
   local Height = State.Y + State.H - Top - Layout.ContentBottom - Layout.FooterHeight
   local Total = ContentHeight(Tab, Height)
 
+  Fix.FitHeight(Total, Height)
   ScrollInput(Tab, Left, Top, Width, Height, Blocked)
 
   local StartY = Top - Tab.Scroll + (1 - State.ContentFade) * 12
@@ -4113,6 +4148,7 @@ local function DrawGrip()
 
   State.W = math.max(Layout.MinWidth, State.Resize.W + (Input.X - State.Resize.X))
   State.H = math.max(Layout.MinHeight, State.Resize.H + (Input.Y - State.Resize.Y))
+  State.UserH = State.H
 end
 
 
@@ -4611,7 +4647,7 @@ local PresetBackground = {
 
 local DefaultBackground = Color3.fromRGB(0, 0, 0)
 
-local InsUi = { _state = State, Version = "j5cks-2.0.4" }
+local InsUi = { _state = State, Version = "j5cks-2.0.5" }
 local Window
 local ApplyOptions
 local WindowClass = {}
@@ -4637,6 +4673,7 @@ function InsUi:CreateWindow(config)
   State.Folder = config.configFolder and SafeFolder(config.configFolder) or (Fix.Root .. "/" .. SafeFolder(State.Title))
   State.W = config.size and config.size.X or Layout.WindowSize.X
   State.H = config.size and config.size.Y or Layout.WindowSize.Y
+  State.UserH = State.H
   State.X = config.position and config.position.X or math.floor(Camera.ViewportSize.X / 2 - State.W / 2)
   State.Y = config.position and config.position.Y or math.floor(Camera.ViewportSize.Y / 2 - State.H / 2)
 
@@ -5394,6 +5431,7 @@ end
 function InsUi:SetSize(width, height)
   State.W = math.max(Layout.MinWidth, width)
   State.H = math.max(Layout.MinHeight, height)
+  State.UserH = State.H
   return self
 end
 
@@ -6560,7 +6598,7 @@ do
     Look:Slider("Border", Layout.BorderAmount, Layout.BorderStep, Layout.BorderMin, Layout.BorderMax, "", SetBorder, "how visible the card / control outlines are")
     Look:Slider("Frost", Layout.FrostAmount, Layout.FrostStep, Layout.FrostMin, Layout.FrostMax, "", function(value) Alpha.Card = value / Layout.Percent end, "how milky the card fills are")
     Look:Slider("Corner radius", math.floor(RoundScale * Layout.Percent + 0.5), 5, 0, 250, "%", function(value) InsUi:SetRounding(value) end, "roundness of every corner; 100% = default, 0% = sharp")
-    Look:Toggle("Performance mode", State.Lite == true, function(on) State.Lite = on end, "lite rendering for weak PCs: 60fps, no shadow / outer glow / animations, sidebar stays open")
+    Look:Toggle("Performance mode", State.Lite == true, function(on) State.Lite = on end, "lite rendering for weak PCs: 60fps, no outer glow / animations, sidebar stays open")
     Look:Toggle("Smart FPS", State.SmartFps ~= false, function(on) State.SmartFps = on end, "drop to ~30fps when idle / minimized / closed and jump to full speed on activity, frees the CPU for the game")
   end
 
